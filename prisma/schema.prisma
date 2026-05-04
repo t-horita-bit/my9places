@@ -1,0 +1,26 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// 公開用 MY9PLACES（共有ペイロード v1 を JSON で保持）
+model SharedProject {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  /// 作成者ブラウザ側の project.id。同一なら更新で slug を維持する。
+  sourceKey String?  @unique @map("source_key")
+  payload   Json
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("shared_projects")
+}
