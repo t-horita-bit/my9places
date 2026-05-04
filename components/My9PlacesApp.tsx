@@ -48,6 +48,9 @@ export function My9PlacesApp({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [shareHint, setShareHint] = useState<string | null>(null);
+  const [shareModalUrl, setShareModalUrl] = useState<string | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [shareSubmitting, setShareSubmitting] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
 
   const shareReady = useMemo(() => canShareProject(project), [project]);
@@ -162,6 +165,43 @@ export function My9PlacesApp({
     setOpenIndex(null);
   };
 
+  const showShareOptions = useCallback((url: string, hint?: string) => {
+    setShareModalUrl(url);
+    setShareCopied(false);
+    if (hint) setShareHint(hint);
+  }, []);
+
+  const copyShareUrl = useCallback(async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = url;
+      textarea.style.position = "fixed";
+      textarea.style.left = "-9999px";
+      textarea.style.top = "0";
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+
+    setShareCopied(true);
+    window.setTimeout(() => setShareCopied(false), 1800);
+  }, []);
+
+  const openXPost = useCallback((url: string) => {
+    const text = "私を作った9つの場所、選んでみた。 #my9places";
+    const xUrl =
+      "https://twitter.com/intent/tweet?text=" +
+      encodeURIComponent(text) +
+      "&url=" +
+      encodeURIComponent(url);
+
+    window.open(xUrl, "_blank", "noopener,noreferrer");
+  }, []);
+
   const handleExport = async () => {
     if (!exportRef.current) return;
     setExporting(true);
@@ -192,17 +232,17 @@ export function My9PlacesApp({
   };
 
   const handleShare = useCallback(async () => {
-    if (!canShareProject(project)) return;
+    if (!canShareProject(project) || shareSubmitting) return;
+
     setShareHint(null);
+    setShareCopied(false);
+    setShareModalUrl(null);
+    setShareSubmitting(true);
 
     if (mode === "hosted-share" && hostedSlug) {
       const url = buildHostedShareUrl(hostedSlug);
-      try {
-        await navigator.clipboard.writeText(url);
-        setShareHint("共有URLをコピーしました。");
-      } catch {
-        window.prompt("次のURLをコピーして共有してください:", url);
-      }
+      showShareOptions(url, "共有方法を選んでください。");
+      setShareSubmitting(false);
       return;
     }
 
@@ -215,6 +255,7 @@ export function My9PlacesApp({
           sourceKey: project.id,
         }),
       });
+
       const data = (await res.json()) as {
         error?: string;
         slug?: string;
@@ -227,47 +268,44 @@ export function My9PlacesApp({
             data.error ??
               "データベースが未設定で、ハッシュ共有URLも長すぎます。"
           );
+          setShareSubmitting(false);
           return;
         }
-        try {
-          await navigator.clipboard.writeText(url);
-          setShareHint(
-            "DB が未設定のため、従来の共有URL（#以降が長い形式）をコピーしました。"
-          );
-        } catch {
-          window.prompt("次のURLをコピーして共有してください:", url);
-        }
+
+        showShareOptions(
+          url,
+          "DB が未設定のため、従来の共有URL（#以降が長い形式）を作成しました。"
+        );
+        setShareSubmitting(false);
         return;
       }
 
       if (!res.ok) {
         setShareHint(data.error ?? "共有の保存に失敗しました。");
+        setShareSubmitting(false);
         return;
       }
 
       const slug = data.slug;
       if (!slug) {
         setShareHint("サーバー応答が不正です。");
+        setShareSubmitting(false);
         return;
       }
 
       const url = buildHostedShareUrl(slug);
-      try {
-        await navigator.clipboard.writeText(url);
-        setShareHint(
-          "共有URLをコピーしました。同じ作品を再度「共有URL」すると同じリンクが更新されます。（※アップロード写真は含まれません）"
-        );
-      } catch {
-        window.prompt("次のURLをコピーして共有してください:", url);
-      }
+      showShareOptions(
+        url,
+        "共有URLを作成しました。同じ作品を再度「共有URL」すると同じリンクが更新されます。（※アップロード写真は含まれません）"
+      );
     } catch (e) {
       console.warn(e);
       try {
         const url = buildShareUrl(project);
         if (url.length <= MAX_SHARE_URL_LENGTH) {
-          await navigator.clipboard.writeText(url);
-          setShareHint(
-            "サーバーに届きませんでした。オフライン用の共有URL（ハッシュ）をコピーしました。"
+          showShareOptions(
+            url,
+            "サーバーに届きませんでした。オフライン用の共有URL（ハッシュ）を作成しました。"
           );
         } else {
           setShareHint(
@@ -279,8 +317,10 @@ export function My9PlacesApp({
           "ネットワークエラーです。接続を確認するか、しばらく後にお試しください。"
         );
       }
+    } finally {
+      setShareSubmitting(false);
     }
-  }, [project, mode, hostedSlug]);
+  }, [project, mode, hostedSlug, showShareOptions, shareSubmitting]);
 
   return (
     <main className="h-dvh max-h-dvh min-h-0 flex flex-col overflow-hidden">
@@ -318,17 +358,17 @@ export function My9PlacesApp({
               type="button"
               className="btn-ghost"
               onClick={() => void handleShare()}
-              disabled={!shareReady}
+              disabled={!shareReady || shareSubmitting}
               title={
                 shareReady
                   ? shareView
-                    ? "同じ内容のURLをコピー"
-                    : "共有用URLをコピー（DB に保存）"
+                    ? "同じ内容をシェア"
+                    : "共有用URLを作成（DB に保存）"
                   : "9枚すべてに場所名と地図のピン（緯度経度）が入ると使えます"
               }
             >
               <Share2 className="w-3.5 h-3.5" />
-              {shareView ? "シェア" : "共有URL"}
+              {shareSubmitting ? "作成中…" : shareView ? "シェア" : "共有URL"}
             </button>
             <button
               className="btn-solid"
@@ -379,6 +419,67 @@ export function My9PlacesApp({
           onClose={() => setOpenIndex(null)}
           onSave={handleSavePlace}
         />
+      )}
+
+      {(shareSubmitting || shareModalUrl) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4">
+          <div className="w-full max-w-md hairline bg-ink-950 p-5 shadow-2xl">
+            {shareSubmitting && !shareModalUrl ? (
+              <div className="py-6 text-center">
+                <p className="label-en mb-3">SHARE</p>
+                <h2 className="text-lg font-semibold text-ink-50">
+                  共有URLを作成中…
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-ink-300">
+                  9つの場所を保存しています。少しだけお待ちください。
+                </p>
+                <div className="mx-auto mt-5 h-8 w-8 animate-spin rounded-full border border-ink-500 border-t-ink-50" />
+              </div>
+            ) : shareModalUrl ? (
+              <>
+                <div className="mb-4">
+                  <p className="label-en mb-2">SHARE</p>
+                  <h2 className="text-lg font-semibold text-ink-50">
+                    共有URLを作成しました
+                  </h2>
+                  <p className="mt-2 text-sm leading-relaxed text-ink-300">
+                    Xで投稿するか、URLをコピーして共有できます。
+                  </p>
+                </div>
+
+                <div className="mb-4 break-all border border-ink-500/60 bg-ink-900/60 p-3 text-xs leading-relaxed text-ink-200">
+                  {shareModalUrl}
+                </div>
+
+                <div className="grid gap-3">
+                  <button
+                    type="button"
+                    className="btn-solid w-full"
+                    onClick={() => openXPost(shareModalUrl)}
+                  >
+                    Xで投稿する
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-ghost w-full"
+                    onClick={() => void copyShareUrl(shareModalUrl)}
+                  >
+                    {shareCopied ? "コピーしました" : "URLをコピー"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="w-full px-4 py-2 text-xs tracking-ultra-wide text-ink-300 transition-colors hover:text-ink-50"
+                    onClick={() => setShareModalUrl(null)}
+                  >
+                    閉じる
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
       )}
 
       <div
